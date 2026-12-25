@@ -2,13 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
 /// A lightweight notifier that samples an animation at most once per
-/// [minInterval]. On a 120 Hz display it lets slow ambient layers (light
-/// pools, ribbons, sheen, wheel halo) update at ~60 fps while gestures, wheel
-/// rotation and page transitions still run at the full display cadence.
+/// [minInterval]. The 6 ms default follows every vsync on 60–120 Hz panels,
+/// so decorative atmosphere and the interactive layers share the same smooth
+/// rhythm. A larger interval can still be passed explicitly by battery-saving
+/// callers.
 class FrameThrottle extends ChangeNotifier implements ValueListenable<double> {
   FrameThrottle(
     this.source, {
-    this.minInterval = const Duration(milliseconds: 12),
+    this.minInterval = const Duration(milliseconds: 6),
   }) {
     source.addListener(_onTick);
   }

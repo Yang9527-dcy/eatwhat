@@ -30,7 +30,7 @@
 1. **折射对象是实时背景**：每个 `LiquidGlass` 用自己的位置与圆角，让引擎把其正后方的实际画面作为 `uBackdrop` 传入 shader；不是预先拍一张图再假装玻璃。
 2. **光学与排版分离**：shader 只负责背景怎么弯、怎么糊、怎么染色；文字、图标和文字阴影完全由正常 Flutter 文本/矢量绘制在饰面层之上，所以再强的折射也不会让字变形。
 3. **预设是“光学配方”而非物理常数**：清透小圆钮重折射、明显色散、几乎不糊；磨砂大卡片低折射、5-tap 柔化、高染色，优先保证长文可读。
-4. **性能预算是一等公民**：高频大滤镜只留少数几个；小控件用静态玻璃；慢速扫光与氛围层降频；不支持的平台自动退化为普通磨砂。
+4. **性能预算是一等公民**：高频大滤镜只留给清透控件、底栏与结果卡；大段阅读/滚动表面用带光泽与阴影但不采样背景的 **satin** 玻璃；装饰层默认跟随每个 vsync；不支持的平台自动退化为普通磨砂。
 5. **颜色由壁纸驱动**：玻璃不是固定白色，而是从当前底图的 `WallpaperTone` 派生语义令牌，日 / 夜与换图都连续更新。
 
 ---
@@ -44,7 +44,7 @@
 | 动态背景、预设氛围、交互能量、自定义照片薄纱 | [`lib/widgets/live_backdrop.dart`](../lib/widgets/live_backdrop.dart) |
 | 从壁纸 / 照片种子生成全套日夜颜色令牌 | [`lib/theme/daily_theme.dart`](../lib/theme/daily_theme.dart) |
 | 从自定义照片本机提取主色 / 强调 / 辅色 | [`lib/services/wallpaper_tone_analyzer.dart`](../lib/services/wallpaper_tone_analyzer.dart) |
-| 慢速层降频器 | [`lib/logic/frame_throttle.dart`](../lib/logic/frame_throttle.dart) |
+| 动画采样器（默认 6ms，即 60–120Hz 全帧；可显式降频） | [`lib/logic/frame_throttle.dart`](../lib/logic/frame_throttle.dart) |
 | 可选真机帧遥测 | [`lib/logic/daily_perf_logger.dart`](../lib/logic/daily_perf_logger.dart) |
 | App 级注入与 Shell 装配 | [`lib/app.dart`](../lib/app.dart)、[`lib/main.dart`](../lib/main.dart) |
 | 转盘缓存纹理（相邻的渲染预算案例） | [`lib/widgets/wheel_view.dart`](../lib/widgets/wheel_view.dart) |
@@ -227,7 +227,8 @@ sampled = mix(sampled, uTint.rgb, clamp(uTint.a,0,1)); // 染色
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `clear` 清透圆钮 | 24 | 15 | 1.47 | 0.06 | 0.26 | 1.075 | 2.4 | 1.24 | 0.22 | 0.25 | 0.72 |
 | `pill` 参数保留 | 27 | 16 | 1.43 | 0 | 0.20 | 1.045 | 4.2 | 1.16 | 0.50 | 0.20 | 0.62 |
-| `frosted` 内容卡片 | 30 | 24 | 1.36 | 0 | 0.115 | 1.035 | 10.0 | 1.12 | 0.68 | 0.18 | 0.82 |
+| `frosted` 实时磨砂（结果卡等主视觉） | 30 | 24 | 1.36 | 0 | 0.115 | 1.035 | 10.0 | 1.12 | 0.68 | 0.18 | 0.82 |
+| `satin` 静态缎光（正文卡片 / 列表 / 编辑页） | 30 | 24 | 1.36 | 0 | — | — | — | — | 0.84 | 0.18 | 0.82 |
 | `nav` 底部玻璃坞 | 34 | 17 | 1.43 | 0 | 0.19 | 1.025 | 9.0 | 1.14 | 0.62 | 0.22 | 1.0 |
 
 实际工程取舍：大量的小胶囊按钮与模式选择器走 `GlassPillButton` 的**静态玻璃渐变 + 高光边**，不启动 BackdropFilter；`GlassSpec.pill` 仅保留给显式选择该配方的 `LiquidGlass`。这样避免一屏出现十几个真实滤镜导致的填充率爆炸。
@@ -242,7 +243,7 @@ sampled = mix(sampled, uTint.rgb, clamp(uTint.a,0,1)); // 染色
 | `GlassPillButton` | 食记、记一餐、菜品等轻量操作 | 静态半透明玻璃渐变、rim border，无 BackdropFilter |
 | `PressableScale` | 所有可点玻璃 / 卡片 / 按钮的触感包装 | 快速缩下、弹性回弹、可选原生动触感，不改变布局边界 |
 | `GlassFinishPainter` | 折射像素上的饰面 | 见下节 |
-| `_GlassSheenPainter` | 慢速斜向扫光 | 仅 `tintAlpha ≥ 0.66` 的 frosted 内容卡启用 |
+| `_GlassSheenPainter` | 慢速斜向扫光 | 仅 `refractive && tintAlpha ≥ 0.66` 的实时 frosted 主视觉启用；satin 不扫光，避免大面积重复重绘 |
 
 ### 5.3 饰面层细节
 
@@ -257,7 +258,7 @@ sampled = mix(sampled, uTint.rgb, clamp(uTint.a,0,1)); // 染色
 
 - `_GlassSheenPainter` 相位来自 7.6 秒循环的 `AnimationController`，每个实例按 `_phaseSeed * 0.173` 错开，卡片不会整齐同时闪。
 - 前 58% 周期滑过，其余时间不画（休息），`easeInOutCubic`；一条宽柔光带 + 一条更细高光，旋转 −0.36 rad。
-- 通过 `FrameThrottle(minInterval: 12ms)` 监听，在 120Hz 屏上约 60fps 更新；`IgnorePointer` 不拦截点击；系统减少动画时 `active=false` 退化为不画。
+- 通过 `FrameThrottle` 监听，默认 `minInterval=6ms`，在 60–120Hz 屏上每帧更新；`IgnorePointer` 不拦截点击；系统减少动画时 `active=false` 退化为不画。
 - 只用于 tintAlpha≥0.66 的内容卡；底栏与轻量胶囊不参与，省掉每帧大面积渐变填充。
 
 ---
@@ -304,14 +305,14 @@ sampled = mix(sampled, uTint.rgb, clamp(uTint.a,0,1)); // 染色
 
 ### 7.1 实测背景
 
-设备：小米 2211133C，Android 16，1080×2400，440dpi / DPR 2.75，显示模式支持 60/90/120Hz。120Hz 一帧预算 8.33ms。HyperOS 在本机通常把普通应用日尝限制到 60Hz（实测约 60.6fps）；这是系统显示模式策略，与应用自身单帧能力是两件事。本项目所有优化仍按“若系统放行则 120Hz 可行”设计。
+设备：小米 2211133C，Android 16，1080×2400，440dpi / DPR 2.75，显示模式支持 60/90/120Hz。120Hz 一帧预算 8.33ms，90Hz 为 11.11ms。HyperOS 对普通应用有 `PowerKeeper` / DynamicFPS 两层包级策略：v1.0.0 时日尝静置被压到 60Hz；v1.0.1 在 `MainActivity` 前台生命周期内每 15 秒自补发一次仅指向自己包的 OEM 高刷请求，重新启动/回前台立即补发，实测可进入 120Hz 显示模式并曾在 DynamicFPS 未介入时持续 121.3fps。随后系统 DynamicFPS 会在部分交互后把目标压到约 90fps；用户接受以稳定 90fps 为交付目标（不追高）。该 OEM 接口非公开，可能随系统更新变化，Window/Surface 公共请求始终保留。
 
 ### 7.2 已实现的预算控制
 
 1. **滤镜数量受控**：大磨砂只用于主卡片、底栏、弹层、编辑器等；小按钮与 pill 用静态渐变，不叠 BackdropFilter。
 2. **模糊采样少**：磨砂 5 taps，小圆钮每通道 1 tap。`FilterQuality.low` 足以支持这种低频背景采样，避免额外昂贵插值。
-3. **慢层降频**：`FrameThrottle` 基于 `SchedulerBinding.currentFrameTimeStamp` 对通知节流，最短 12ms；在 120Hz 下扫光 / 环境光约 60fps，而转盘旋转、拖拽、页面过渡保持全帧率。帧时间戳回退时重置基线，异常安全。
-4. **按需动画**：扫光只在 frosted 卡；自定义底图停氛围 ticker；系统 `disableAnimations` 时扫光关闭、穿梭过渡缩短 / 零时长。
+3. **统一节奏**：`FrameThrottle` 基于 `SchedulerBinding.currentFrameTimeStamp` 对通知节流，默认 6ms；在 60/90/120Hz 显示节拍下均逐帧通知，装饰光池、丝带、气泡与轮缘光弧和交互使用同一节奏。需要省电的调用方可显式传入更大间隔。帧时间戳回退时重置基线，异常安全。
+4. **按需动画**：扫光只在真实折射的 frosted 主视觉卡；satin 卡片不承担每帧渐变 pass；自定义底图停氛围 ticker；系统 `disableAnimations` 时扫光关闭、穿梭过渡缩短 / 零时长。
 5. **原生资源复用**：shader/filter 按签名缓存；销毁时释放；不在 build 中创建动画控制器。
 6. **隔离重绘**：背景 AnimatedSwitcher 包 `RepaintBoundary`；转盘旋转只驱动独立 `ValueNotifier`，其余 UI 不重建。
 7. **转盘纹理化（同项目相邻经验）**：`WheelTexture` 把扇形、轮缘、文字等一次性栅格化为物理分辨率纹理，旋转只采样一个四边形。128 扇区优化前约 9.5–10.5ms 光栅/帧，优化后稳态约 3.1–3.4ms，UI 约 1ms（60.7Hz 系统 vsync 下）。
@@ -326,7 +327,7 @@ sampled = mix(sampled, uTint.rgb, clamp(uTint.a,0,1)); // 染色
 | 128 盘首次生成纹理预热 | 单次窗口 avg raster 6.35ms，p95 17.9ms，worst 20.5ms；之后稳定 |
 | 早期版本被系统短暂放行高刷窗口 | 引擎日志曾记录 fps=120.5、145 帧/1.2s、avg raster 3.41ms、p95 6.84ms；不可作为稳定 120 保证 |
 
-工程结论：UI 线程与光栅线程稳态通常远低于 8.33ms，够支撑 120Hz 预算；但最终交付机日尝处于系统 60Hz 限制，且 DSH Go 在同机可获 120Hz，说明系统侧还有应用资格 / 策略差异，不能把“单帧耗时低”当成“已经实际 120fps”。
+**v1.0.1 真机结果**：satin 把编辑页从旧版实时大滤镜的约 63.6fps / 平均光栅15.6ms 提升到稳态约 89fps；回复系统 DynamicFPS 时，满内容主页与编辑页稳态约 88.6–89.3fps（帧数107/1.2s），首次进入/滚动有冷缓存尖峰，热身后连续滑动实测约 88–89fps；DynamicFPS 目标为0时可稳态121.3fps、光栅3.1–3.9ms。切页窗口仍可能出现短时低于90的帧，因此对外口径是“面向稳定约90fps优化，就绪时可达120”，不宣称每帧数学上恒定。
 
 ### 7.4 复现遥测
 
@@ -381,7 +382,7 @@ GlassProgramScope(
 )
 ```
 
-6. **选配料**：正文卡片先用 `frosted`，小圆形功能键用 `clear`（可开色散），底栏用 `nav`，其余 pill 用 `GlassPillButton` 静态玻璃。不要把所有控件都改成真实滤镜。
+6. **选配料**：需要持续可读、会滚动或被重复创建的大卡片用 `satin`（与背景位置解耦、可栅格缓存、无大滤镜）；少量实时磨砂主视觉用 `frosted`，小圆形功能键用 `clear`（可开色散），底栏用 `nav`，其余 pill 用 `GlassPillButton` 静态玻璃。不要把所有控件都改成真实滤镜。
 7. **调色**：从品牌底图取 2–3 种子色，套 `fromTone` 思路产出日夜令牌，并用对比度测试锁定阈值；不要直接把高饱和小圆点当正文色。
 8. **测试**：至少验证 shader 加载失败 fallback、底色 / 主题切换不泄漏 FragmentShader、文本对比度、reduceMotion、滚动 / 转盘大列表性能；用真机引擎 FrameTiming，而不是只看 Flutter DevTools 的 CPU 时间线。
 

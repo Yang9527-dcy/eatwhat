@@ -200,7 +200,7 @@ class _TodayMealsCard extends StatelessWidget {
     final colors = Theme.of(context).extension<DailyColors>()!;
     final night = Theme.of(context).brightness == Brightness.dark;
     return LiquidGlass(
-      spec: GlassSpec.frosted,
+      spec: GlassSpec.satin,
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 15),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -416,7 +416,7 @@ class _EmptyJournalCard extends StatelessWidget {
       haptic: HapticKind.light,
       scaleDown: 0.978,
       child: LiquidGlass(
-        spec: GlassSpec.frosted,
+        spec: GlassSpec.satin,
         padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
         child: Row(
           children: [
@@ -487,7 +487,7 @@ class _JournalCard extends StatelessWidget {
       haptic: HapticKind.selection,
       scaleDown: 0.978,
       child: LiquidGlass(
-        spec: GlassSpec.frosted,
+        spec: GlassSpec.satin,
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 15),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

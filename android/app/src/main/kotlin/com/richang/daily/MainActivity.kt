@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -23,6 +26,17 @@ import java.io.IOException
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var surfaceCallbackAdded = false
+    private val refreshBeatHandler = Handler(Looper.getMainLooper())
+    private val refreshBeat = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            val power = getSystemService(PowerManager::class.java)
+            if (power == null || power.isInteractive) {
+                requestSelfHighRefreshGrant()
+            }
+            refreshBeatHandler.postDelayed(this, OEM_REFRESH_BEAT_MS)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,6 +46,47 @@ class MainActivity : FlutterActivity() {
     override fun onPostResume() {
         super.onPostResume()
         applySurfaceFrameRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // HyperOS may forget a transient high-refresh grant while an app or its
+        // task is being cycled. Re-ask on every foreground entry and keep a
+        // lightweight beat only while this activity is actually resumed.
+        requestHighestRefreshRate()
+        refreshBeatHandler.removeCallbacks(refreshBeat)
+        refreshBeat.run()
+    }
+
+    override fun onPause() {
+        refreshBeatHandler.removeCallbacks(refreshBeat)
+        super.onPause()
+    }
+
+    /**
+     * Some Xiaomi builds put unrecognised Flutter apps in their "follow app"
+     * high-refresh bucket, where the best Surface vote can still be clamped to
+     * 60 Hz. PowerKeeper accepts a package-scoped refresh override from the
+     * ordinary app UID; we only ever name ourselves. This is a best-effort OEM
+     * bridge, not a public Android API: other vendors ignore it, and Xiaomi may
+     * change it in a future update. The public Window/Surface requests above
+     * remain the primary path.
+     */
+    private fun requestSelfHighRefreshGrant() {
+        if (!Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) return
+        val rate = highestRefreshRate()?.refreshRate?.toInt() ?: return
+        if (rate <= 60) return
+        try {
+            val request = Intent(ACTION_OEM_REFRESH_OVERRIDE).apply {
+                setPackage(OEM_POWERKEEPER_PACKAGE)
+                putExtra(EXTRA_OVERRIDE_PACKAGE, packageName)
+                putExtra(EXTRA_OVERRIDE_RATE, rate)
+            }
+            sendBroadcast(request)
+            Log.i(TAG, "oem self high-refresh request $rate Hz")
+        } catch (error: Exception) {
+            Log.w(TAG, "oem self high-refresh request failed: $error")
+        }
     }
 
     /**
@@ -205,5 +260,10 @@ class MainActivity : FlutterActivity() {
         private const val MAX_BYTES = 40L * 1024L * 1024L
         private const val REQUEST_PICK_IMAGE = 4831
         private const val TAG = "DailyRefresh"
+        private const val ACTION_OEM_REFRESH_OVERRIDE = "com.xiaomi.joyose.OVERRIDE_GAME_FRESHRATE"
+        private const val OEM_POWERKEEPER_PACKAGE = "com.miui.powerkeeper"
+        private const val EXTRA_OVERRIDE_PACKAGE = "override_pkg_name"
+        private const val EXTRA_OVERRIDE_RATE = "override_freshrate"
+        private const val OEM_REFRESH_BEAT_MS = 15_000L
     }
 }

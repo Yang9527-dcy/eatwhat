@@ -264,7 +264,7 @@ class _JournalEditorPageState extends State<JournalEditorPage> {
                           Reveal(
                             offsetY: 12,
                             child: LiquidGlass(
-                              spec: GlassSpec.frosted,
+                              spec: GlassSpec.satin,
                               padding: const EdgeInsets.fromLTRB(
                                 14,
                                 12,
@@ -294,7 +294,7 @@ class _JournalEditorPageState extends State<JournalEditorPage> {
                             delay: const Duration(milliseconds: 60),
                             offsetY: 14,
                             child: LiquidGlass(
-                              spec: GlassSpec.frosted,
+                              spec: GlassSpec.satin,
                               padding: const EdgeInsets.fromLTRB(
                                 20,
                                 17,

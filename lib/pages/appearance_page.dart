@@ -79,7 +79,7 @@ class _AppearancePageState extends State<AppearancePage> {
         Reveal(
           delay: const Duration(milliseconds: 55),
           child: LiquidGlass(
-            spec: GlassSpec.frosted,
+            spec: GlassSpec.satin,
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
@@ -176,7 +176,7 @@ class _AppearancePageState extends State<AppearancePage> {
         Reveal(
           delay: const Duration(milliseconds: 180),
           child: LiquidGlass(
-            spec: GlassSpec.frosted,
+            spec: GlassSpec.satin,
             padding: const EdgeInsets.all(14),
             child: customPath == null
                 ? PressableScale(

@@ -44,6 +44,7 @@ class GlassSpec {
     required this.tintAlpha,
     this.gloss = 0.16,
     this.shadowStrength = 1.0,
+    this.refractive = true,
   });
 
   final double radius;
@@ -57,6 +58,12 @@ class GlassSpec {
   final double tintAlpha;
   final double gloss;
   final double shadowStrength;
+
+  /// Whether the surface samples the live backdrop through a BackdropFilter.
+  /// Satin surfaces keep the same tint, sheen and polished rim without the
+  /// expensive full-area blur, so long scrolling text and repeated list cards
+  /// stay inside the 120 Hz frame budget.
+  final bool refractive;
 
   static const GlassSpec clear = GlassSpec(
     radius: 24,
@@ -98,6 +105,21 @@ class GlassSpec {
     tintAlpha: 0.68,
     gloss: 0.18,
     shadowStrength: 0.82,
+  );
+
+  static const GlassSpec satin = GlassSpec(
+    radius: 30,
+    thickness: 24,
+    ior: 1.36,
+    dispersion: 0.0,
+    intensity: 0.115,
+    magnification: 1.035,
+    blur: 10.0,
+    saturation: 1.12,
+    tintAlpha: 0.84,
+    gloss: 0.18,
+    shadowStrength: 0.82,
+    refractive: false,
   );
 
   static const GlassSpec nav = GlassSpec(
@@ -237,75 +259,101 @@ class _LiquidGlassState extends State<LiquidGlass>
     final program = GlassProgramScope.maybeOf(context);
     final bool useShader =
         program != null && ui.ImageFilter.isShaderFilterSupported;
+    final bool refractsBackdrop = useShader && spec.refractive;
+    final bool isSatin = !spec.refractive;
     final borderRadius = BorderRadius.circular(radius);
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    // Frosted content cards catch the slow sheen; the dock and small controls
-    // stay crisp and skip the extra per-frame gradient pass.
-    final showSheen = widget.sheen ?? spec.tintAlpha >= 0.66;
+    // Only the clear refractive hero cards carry the moving sheen. Satin
+    // surfaces are the large, repeatedly painted reading surfaces; skipping
+    // their extra full-card gradient pass keeps scrolling and transitions at
+    // 120 Hz on the Xiaomi 13 GPU.
+    final showSheen =
+        widget.sheen ?? (spec.refractive && spec.tintAlpha >= 0.66);
 
-    ui.ImageFilter filter;
-    if (useShader) {
+    ui.ImageFilter? filter;
+    if (refractsBackdrop) {
       _ensureFilter(program, colors, radius, gloss, shadow);
       filter = _filter!;
-    } else {
+    } else if (!isSatin) {
       final sigma = (spec.blur * 1.25 + (spec.tintAlpha > 0.5 ? 4.0 : 0.0))
           .clamp(2.0, 24.0);
       filter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
     }
 
-    Widget surface = BackdropFilter(
-      filter: filter,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: useShader
-              ? null
-              : tint.withValues(alpha: spec.tintAlpha.clamp(0.0, 1.0)),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              colors.glassSpecular.withValues(alpha: gloss),
-              colors.glassSpecular.withValues(alpha: gloss * 0.10),
-              colors.glassWarmRim.withValues(alpha: gloss * 0.22),
-              colors.glassWarmRim.withValues(alpha: gloss * 0.42),
-            ],
-            stops: const [0.0, 0.38, 0.74, 1.0],
-          ),
-        ),
-        child: CustomPaint(
-          foregroundPainter: GlassFinishPainter(
-            radius: radius,
-            specular: colors.glassSpecular,
-            warmRim: colors.glassWarmRim,
-            shadow: colors.glassShadow,
-            night: night,
-          ),
-          child: Stack(
-            children: [
-              Padding(
-                padding: widget.padding ?? EdgeInsets.zero,
-                child: widget.child,
+    Widget surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: refractsBackdrop || isSatin
+            ? null
+            : tint.withValues(alpha: spec.tintAlpha.clamp(0.0, 1.0)),
+        // Satin uses a slightly stronger translucent tint plus a soft wash
+        // of the theme's glass colour; it stays readable over bold artwork
+        // without sampling or blurring millions of backdrop pixels.
+        gradient: isSatin
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(
+                    colors.glassSpecular.withValues(alpha: gloss),
+                    tint.withValues(alpha: 0.80),
+                  ),
+                  tint.withValues(alpha: 0.86),
+                  Color.alphaBlend(
+                    colors.glassWarmRim.withValues(alpha: gloss * 0.40),
+                    tint.withValues(alpha: 0.82),
+                  ),
+                  tint.withValues(alpha: 0.88),
+                ],
+                stops: const [0.0, 0.38, 0.74, 1.0],
+              )
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colors.glassSpecular.withValues(alpha: gloss),
+                  colors.glassSpecular.withValues(alpha: gloss * 0.10),
+                  colors.glassWarmRim.withValues(alpha: gloss * 0.22),
+                  colors.glassWarmRim.withValues(alpha: gloss * 0.42),
+                ],
+                stops: const [0.0, 0.38, 0.74, 1.0],
               ),
-              if (showSheen)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _GlassSheenPainter(
-                        animation: reduceMotion
-                            ? kAlwaysCompleteAnimation
-                            : _sheenThrottle,
-                        phaseOffset: _phaseOffset,
-                        color: colors.glassSpecular,
-                        active: !reduceMotion,
-                      ),
+      ),
+      child: CustomPaint(
+        foregroundPainter: GlassFinishPainter(
+          radius: radius,
+          specular: colors.glassSpecular,
+          warmRim: colors.glassWarmRim,
+          shadow: colors.glassShadow,
+          night: night,
+        ),
+        child: Stack(
+          children: [
+            Padding(
+              padding: widget.padding ?? EdgeInsets.zero,
+              child: widget.child,
+            ),
+            if (showSheen)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _GlassSheenPainter(
+                      animation: reduceMotion
+                          ? kAlwaysCompleteAnimation
+                          : _sheenThrottle,
+                      phaseOffset: _phaseOffset,
+                      color: colors.glassSpecular,
+                      active: !reduceMotion,
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );
+    if (filter != null) {
+      surface = BackdropFilter(filter: filter, child: surface);
+    }
     surface = ClipRRect(borderRadius: borderRadius, child: surface);
     if (shadow > 0) {
       surface = DecoratedBox(
@@ -338,6 +386,13 @@ class _LiquidGlassState extends State<LiquidGlass>
         height: widget.height,
         child: surface,
       );
+    }
+    if (isSatin) {
+      // Satin cards do not depend on where the wallpaper is sampled, so their
+      // tint, rim light and shadows can live in the raster cache. Scrolling a
+      // long diary or moving between tabs then composites cached layers instead
+      // of re-shading every large translucent gradient on each 120 Hz frame.
+      surface = RepaintBoundary(child: surface);
     }
     return surface;
   }
